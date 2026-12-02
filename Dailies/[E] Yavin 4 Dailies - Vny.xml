@@ -2,38 +2,103 @@
 	<!-- Made by Vny with the help of Quest Recorder 1.0.0.7 - LethToxic. Recording: Yavin 4 -->
 	<Name>[E] Yavin 4 Dailies - Vny</Name>
 	<CodeChunks>
-		<CodeChunk Name="TakeWeekly_B4EA8D_1State" Type="Definition"><![CDATA[
-			static System.DateTime _TakeWeekly_B4EA8D_1_click, _TakeWeekly_B4EA8D_1_start, _TakeWeekly_B4EA8D_1_last, _TakeWeekly_B4EA8D_1_open;
-			static bool _TakeWeekly_B4EA8D_1_done;
+		<CodeChunk Name="TerminalTakeState" Type="Definition"><![CDATA[
+			// Mission Terminal: the bot clicks the terminal once, takes each mission it still needs by its id from the mission window,
+			// then closes the window (the Escape key, only while the game says the window is open and the game is the window in front).
+			// What it did goes to BuddyCron's log ("[Terminal]").
+			static System.DateTime _tt_click, _tt_start, _tt_last, _tt_open, _tt_esc;
+			static bool _tt_close; static int _tt_escTries;
+			static System.Collections.Generic.HashSet<ulong> _tt_skip = new System.Collections.Generic.HashSet<ulong>();
+			
+			[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "keybd_event")]
+			static extern void TTKeybd(byte vk, byte scan, uint flags, System.UIntPtr extra);
+			
+			[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+			static extern System.IntPtr TTForeground();
+			
+			[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
+			static extern uint TTWindowPid(System.IntPtr window, out uint pid);
+			
+			static void TTLog(string m)
+			{
+			    try { Reborn.Utilities.Logging.Write("[Terminal] " + m); } catch { }
+			}
+			
+			// the game window is the one in front (a key press goes to the window in front)
+			static bool TTGameInFront()
+			{
+			    try
+			    {
+			        System.IntPtr w = TTForeground();
+			        if (w == System.IntPtr.Zero)
+			            return false;
+			        uint pid;
+			        TTWindowPid(w, out pid);
+			        if (pid == 0)
+			            return false;
+			        System.Diagnostics.Process game = null;
+			        try { game = BuddyCron.Core.Memory.Process; } catch { }
+			        if (game != null)
+			            return pid == (uint)game.Id;
+			        using (var p = System.Diagnostics.Process.GetProcessById((int)pid))
+			            return string.Equals(p.ProcessName, "swtor", System.StringComparison.OrdinalIgnoreCase);
+			    }
+			    catch
+			    {
+			        return false;
+			    }
+			}
 		]]></CodeChunk>
-		<CodeChunk Name="TakeWeekly_B4EA8D_1" Type="Hook"><![CDATA[
-			ulong id = 0xE00029D46BB4EA8DUL;
+		<CodeChunk Name="TerminalTake" Type="Hook"><![CDATA[
+			ulong[] ids = { 0xE0004A2829872B16UL, 0xE0000FF1639BC9A1UL, 0xE00029D46BB4EA8DUL }; // Confederacy, The Devoted Ones, weekly
 			var spot = new System.Numerics.Vector3(344.964f, 40.15f, 14.503f);
 			var me = BuddyCron.Core.Player;
 			var now = System.DateTime.Now;
-			if ((now - _TakeWeekly_B4EA8D_1_last).TotalSeconds > 30) { _TakeWeekly_B4EA8D_1_start = now; _TakeWeekly_B4EA8D_1_open = System.DateTime.MinValue; _TakeWeekly_B4EA8D_1_done = false; }
-			_TakeWeekly_B4EA8D_1_last = now;
-			if (_TakeWeekly_B4EA8D_1_done || System.Linq.Enumerable.Contains(BuddyCron.Core.Me.Quests.ActiveQuestIds, id)) return false;
-			if ((now - _TakeWeekly_B4EA8D_1_start).TotalSeconds > 20) { _TakeWeekly_B4EA8D_1_done = true; return false; }
+			if ((now - _tt_last).TotalSeconds > 30) { _tt_start = now; _tt_open = System.DateTime.MinValue; _tt_esc = System.DateTime.MinValue; _tt_close = false; _tt_escTries = 0; _tt_skip.Clear(); }
+			_tt_last = now;
+			var active = BuddyCron.Core.Me.Quests.ActiveQuestIds;
+			bool want = false;
+			foreach (var q in ids)
+			    if (!System.Linq.Enumerable.Contains(active, q) && !_tt_skip.Contains(q)) want = true;
+			if (!want || (now - _tt_start).TotalSeconds > 25) _tt_close = true;
+			if (_tt_close)
+			{
+			    // leave the mission window: Escape only while it is open, up to 3 tries a second apart
+			    if (!me.MissionBoardOpen || _tt_escTries >= 3) return false;
+			    if ((now - _tt_esc).TotalSeconds >= 1)
+			    {
+			        _tt_esc = now; _tt_escTries++;
+			        if (TTGameInFront()) { TTKeybd(0x1B, 0, 0u, System.UIntPtr.Zero); TTKeybd(0x1B, 0, 0x0002u, System.UIntPtr.Zero); TTLog("closing the mission window (Escape key)"); }
+			        else TTLog("the mission window is open but the game is not the window in front, so no key was pressed");
+			    }
+			    return true;
+			}
 			if (me.MissionBoardOpen)
 			{
-			    if (_TakeWeekly_B4EA8D_1_open == System.DateTime.MinValue) _TakeWeekly_B4EA8D_1_open = now;
-			    if ((now - _TakeWeekly_B4EA8D_1_open).TotalSeconds < 1) return true;
-			    bool listed = false, onBoard = false, unknown = false;
+			    if (_tt_open == System.DateTime.MinValue) _tt_open = now;
+			    if ((now - _tt_open).TotalSeconds < 1) return true;
+			    var board = new System.Collections.Generic.HashSet<ulong>();
+			    bool unknown = false;
 			    foreach (var mq in me.MissionBoardQuests)
 			    {
 			        if (mq == null) continue;
 			        ulong q = mq.QuestId;
 			        if ((q >> 48) != 0xE000UL) { unknown = true; continue; }
-			        listed = true;
-			        if (q == id) onBoard = true;
+			        board.Add(q);
 			    }
-			    if (listed && !onBoard && !unknown) { _TakeWeekly_B4EA8D_1_done = true; return false; }
-			    if ((now - _TakeWeekly_B4EA8D_1_click).TotalSeconds >= 2) { BuddyCron.Objects.HeroGuiApiGfx.Instance.AcceptMission(id); _TakeWeekly_B4EA8D_1_click = now; }
+			    // a mission the window does not offer (done already today or this week) is not asked for again
+			    if (board.Count > 0 && !unknown)
+			        foreach (var q in ids)
+			            if (!board.Contains(q) && !System.Linq.Enumerable.Contains(active, q)) _tt_skip.Add(q);
+			    ulong next = 0;
+			    foreach (var q in ids)
+			        if (next == 0 && board.Contains(q) && !System.Linq.Enumerable.Contains(active, q)) next = q;
+			    if (next == 0) return true;
+			    if ((now - _tt_click).TotalSeconds >= 2) { BuddyCron.Objects.HeroGuiApiGfx.Instance.AcceptMission(next); _tt_click = now; TTLog("took mission 0x" + next.ToString("X")); }
 			    return true;
 			}
-			_TakeWeekly_B4EA8D_1_open = System.DateTime.MinValue;
-			if ((now - _TakeWeekly_B4EA8D_1_click).TotalSeconds < 3) return true;
+			_tt_open = System.DateTime.MinValue;
+			if ((now - _tt_click).TotalSeconds < 3) return true;
 			BuddyCron.Objects.HeroObject best = null; bool bestMarked = false;
 			foreach (var o in BuddyCron.Managers.HeroObjectManager.GetObjects<BuddyCron.Objects.HeroObject>())
 			{
@@ -41,27 +106,684 @@
 			    bool marked = o.QuestIndication.ToString() != "None";
 			    if (best == null || (marked && !bestMarked) || (marked == bestMarked && System.Numerics.Vector3.DistanceSquared(o.Location, spot) < System.Numerics.Vector3.DistanceSquared(best.Location, spot))) { best = o; bestMarked = marked; }
 			}
-			if (best == null || !best.IsWithinInteractRange) { if ((now - _TakeWeekly_B4EA8D_1_start).TotalSeconds > 6) { _TakeWeekly_B4EA8D_1_done = true; return false; } return true; }
-			best.Interact(); _TakeWeekly_B4EA8D_1_click = now;
+			if (best == null || !best.IsWithinInteractRange) { if ((now - _tt_start).TotalSeconds > 6) { _tt_close = true; return false; } return true; }
+			best.Interact(); _tt_click = now; TTLog("clicked the Mission Terminal once");
+			return true;
+		]]></CodeChunk>
+		<CodeChunk Name="Binoculars" Type="Definition"><![CDATA[
+			// Binocular scans (Macrobinoculars, a mission Scanner): from where you stood the bot faces the way you aimed and uses the
+			// item. The view opens where the camera looks, and only the mouse turns it, so the bot then turns and tilts it onto what
+			// you scanned with small mouse moves (only while the game is the front window; each move is checked by reading where the
+			// game's camera looks), zooms in and waits for the scan. Once the scan counts it lets go of the zoom and leaves the view
+			// (checked by the game: if the view stays, Escape on the view's own controls, then the Escape key). What it did goes to
+			// BuddyCron's log ("[Binoculars]").
+			static int _bnState; // 0 not started, 1 waiting for the view to open, 2 aiming, 3 zooming in, 4 waiting for the scan, 5 leaving the view
+			static ulong _bnQ; static uint _bnB, _bnS; // the mission step the scan counts for (0 = not known)
+			static int _bnLeave; static System.DateTime _bnLeaveAt; static string _bnLeaveHow;
+			static System.DateTime _bnAt, _bnStepAt, _bnMoveAt, _bnZoomAt;
+			static float _bnWantYaw = float.NaN, _bnWantPitch = float.NaN;
+			static int _bnMoves, _bnMode, _bnZoomTry, _bnLastDx, _bnLastDy, _bnNoMove, _bnHeld;
+			static float _bnGainX, _bnGainY; // how far the view turns / tilts per mouse count (signed; 0 = not learned yet)
+			static float _bnLastYaw, _bnLastPitch;
+			static bool _bnLeftDown, _bnRightDown, _bnKeyDown, _bnFront, _bnLayerLooked;
+			static BuddyCron.Objects.HeroInputLayer _bnLayer;
+			static BuddyCron.CameraReader _bnCam;
+			
+			[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "mouse_event")]
+			static extern void BinocMouseEvent(uint flags, int dx, int dy, uint data, System.UIntPtr extra);
+			
+			[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "keybd_event")]
+			static extern void BinocKeybd(byte vk, byte scan, uint flags, System.UIntPtr extra);
+			
+			[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+			static extern System.IntPtr BinocForeground();
+			
+			[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
+			static extern uint BinocWindowPid(System.IntPtr window, out uint pid);
+			
+			static void BinocLog(string m)
+			{
+			    try { Reborn.Utilities.Logging.Write("[Binoculars] " + m); } catch { }
+			}
+			
+			static string BinocF(float v)
+			{
+			    return float.IsNaN(v) ? "?" : v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+			}
+			
+			// where the game's camera looks: yaw in BuddyCron's heading degrees, pitch in degrees up
+			static bool BinocCamera(out float yaw, out float pitch)
+			{
+			    yaw = float.NaN;
+			    pitch = float.NaN;
+			    try
+			    {
+			        if (_bnCam == null)
+			            _bnCam = new BuddyCron.CameraReader();
+			        BuddyCron.CameraSnapshot snap;
+			        if (!_bnCam.TryGetSnapshot(out snap))
+			            return false;
+			        System.Numerics.Matrix4x4 v = snap.View;
+			        var f = new System.Numerics.Vector3(-v.M13, -v.M23, -v.M33);
+			        float len = f.Length();
+			        if (!(len > 0.5f && len < 2f))
+			            return false;
+			        f /= len;
+			        yaw = BuddyCron.Helpers.HeroMath.MungeHeadingDegrees(BuddyCron.Helpers.HeroMath.VectorToHeading(f));
+			        pitch = (float)(System.Math.Asin(System.Math.Max(-1.0, System.Math.Min(1.0, (double)f.Y))) * 180.0 / System.Math.PI);
+			        return !float.IsNaN(yaw) && !float.IsNaN(pitch);
+			    }
+			    catch
+			    {
+			        return false;
+			    }
+			}
+			
+			static float BinocDiff(float a, float b)
+			{
+			    float d = (a - b) % 360f;
+			    if (d > 180f) d -= 360f;
+			    if (d < -180f) d += 360f;
+			    return d;
+			}
+			
+			static void BinocDir(System.Numerics.Vector3 from, System.Numerics.Vector3 to, out float yaw, out float pitch)
+			{
+			    System.Numerics.Vector3 d = to - from;
+			    float flat = (float)System.Math.Sqrt(d.X * d.X + d.Z * d.Z);
+			    yaw = BuddyCron.Helpers.HeroMath.MungeHeadingDegrees(BuddyCron.Helpers.HeroMath.VectorToHeading(d));
+			    pitch = (float)(System.Math.Atan2(d.Y, flat) * 180.0 / System.Math.PI);
+			}
+			
+			// the game's binocular view: 1 open, 0 closed, -1 the game doesn't say
+			static int BinocOpen()
+			{
+			    try
+			    {
+			        bool on;
+			        var me = BuddyCron.Core.Me;
+			        if (me != null && me.TryGetField<bool>(BuddyCron.GomFieldId.mbnBinocularsActive, out on))
+			            return on ? 1 : 0;
+			    }
+			    catch { }
+			    return -1;
+			}
+			
+			// the game's zoom: 1 off, 2 zooming in, 3 zooming out, 4 zoomed in; -1 the game doesn't say
+			static int BinocZoom()
+			{
+			    try
+			    {
+			        long z;
+			        var me = BuddyCron.Core.Me;
+			        if (me != null && me.TryGetField<long>(BuddyCron.GomFieldId.mbnZoomState, out z))
+			            return (int)z;
+			    }
+			    catch { }
+			    return -1;
+			}
+			
+			// the game window is the one in front (mouse moves go to the window in front, so the bot only moves the mouse then)
+			static bool BinocGameInFront()
+			{
+			    try
+			    {
+			        System.IntPtr w = BinocForeground();
+			        if (w == System.IntPtr.Zero)
+			            return false;
+			        uint pid;
+			        BinocWindowPid(w, out pid);
+			        if (pid == 0)
+			            return false;
+			        System.Diagnostics.Process game = null;
+			        try { game = BuddyCron.Core.Memory.Process; } catch { }
+			        if (game != null)
+			            return pid == (uint)game.Id;
+			        using (var p = System.Diagnostics.Process.GetProcessById((int)pid))
+			            return string.Equals(p.ProcessName, "swtor", System.StringComparison.OrdinalIgnoreCase);
+			    }
+			    catch
+			    {
+			        return false;
+			    }
+			}
+			
+			// the binocular view's own input layer: BuddyCron keeps 14 of the game's input layers, so when it isn't one of them the bot
+			// looks for it among the game's objects the way BuddyCron does, keeping up to 64 (once a scan, before the item is used)
+			static BuddyCron.Objects.HeroInputLayer BinocLayer()
+			{
+			    try
+			    {
+			        var l = BuddyCron.Managers.InputManager.Layer("ctlInputMacroBinoculars");
+			        if (l != null && l.IsValid)
+			            return l;
+			        if (_bnLayer != null && _bnLayer.IsValid)
+			            return _bnLayer;
+			        if (_bnLayerLooked)
+			            return null;
+			        _bnLayerLooked = true;
+			        var make = typeof(BuddyCron.Objects.HeroInputLayer).GetConstructor(
+			            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
+			            null, new[] { typeof(ulong), typeof(System.IntPtr) }, null);
+			        if (make == null)
+			            return null;
+			        var sw = System.Diagnostics.Stopwatch.StartNew();
+			        var want = new[] { BuddyCron.GomClassId.sysInputLayer };
+			        var most = new System.Collections.Generic.Dictionary<BuddyCron.GomClassId, int> { { BuddyCron.GomClassId.sysInputLayer, 64 } };
+			        int seen = 0;
+			        foreach (var n in BuddyCron.Gom.FindNodesByClasses(want, most))
+			        {
+			            if (n.Item1 != BuddyCron.GomClassId.sysInputLayer)
+			                continue;
+			            seen++;
+			            var c = make.Invoke(new object[] { n.Item2, n.Item3 }) as BuddyCron.Objects.HeroInputLayer;
+			            if (c != null && c.ScriptName == "ctlInputMacroBinoculars")
+			            {
+			                _bnLayer = c;
+			                BinocLog("found the binoculars' own controls among " + seen + " input layers (" + sw.ElapsedMilliseconds + " ms)");
+			                return c;
+			            }
+			        }
+			        BinocLog("the binoculars' own controls aren't among the game's " + seen + " input layers (" + sw.ElapsedMilliseconds + " ms)");
+			    }
+			    catch { }
+			    return null;
+			}
+			
+			// a key on the binocular view's own layer: true = the layer took it
+			static bool BinocKey(BuddyCron.sysInputEvent key, bool down)
+			{
+			    try
+			    {
+			        var l = BinocLayer();
+			        return l != null && l.RaiseInputEvent(key, down);
+			    }
+			    catch
+			    {
+			        return false;
+			    }
+			}
+			
+			static void BinocMouse(int dx, int dy)
+			{
+			    try { BinocMouseEvent(0x0001u, dx, dy, 0u, System.UIntPtr.Zero); } catch { }
+			}
+			
+			// a mouse button down or up; a button held down is let go after 20 s whatever happens (a fight, a stop)
+			static void BinocButton(bool left, bool down)
+			{
+			    try
+			    {
+			        if (down)
+			        {
+			            BinocMouseEvent(left ? 0x0002u : 0x0008u, 0, 0, 0u, System.UIntPtr.Zero);
+			            if (left) _bnLeftDown = true; else _bnRightDown = true;
+			            int mine = ++_bnHeld;
+			            System.Threading.Tasks.Task.Delay(20000).ContinueWith(t => { if (_bnHeld == mine) BinocLetGoMouse(); });
+			        }
+			        else
+			        {
+			            BinocMouseEvent(left ? 0x0004u : 0x0010u, 0, 0, 0u, System.UIntPtr.Zero);
+			            if (left) _bnLeftDown = false; else _bnRightDown = false;
+			        }
+			    }
+			    catch { }
+			}
+			
+			static void BinocLetGoMouse()
+			{
+			    if (_bnLeftDown)
+			        BinocButton(true, false);
+			    if (_bnRightDown)
+			        BinocButton(false, false);
+			}
+			
+			// lets go of everything the scan holds down (also when a fight or a death stops it)
+			static void BinocStop()
+			{
+			    BinocLetGoMouse();
+			    if (_bnKeyDown)
+			    {
+			        BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomIn, false);
+			        _bnKeyDown = false;
+			    }
+			    _bnState = 0;
+			}
+			
+			// the scan counted: the mission step it is for is done
+			static bool BinocCounted()
+			{
+			    try { return _bnQ != 0 && BuddyCron.Scripting.ConditionParser.IsBranchStepComplete(_bnQ, _bnB, _bnS); }
+			    catch { return false; }
+			}
+			
+			// Escape on the binocular view's own controls, only while the game says the view is open
+			static bool BinocCancel()
+			{
+			    if (BinocOpen() != 1)
+			        return false;
+			    bool took = BinocKey(BuddyCron.sysInputEvent.Cancel, true);
+			    BinocKey(BuddyCron.sysInputEvent.Cancel, false);
+			    return took;
+			}
+			
+			// after the scan: let go of the zoom, then leave the view (state 5 checks it really closed)
+			static void BinocLeaveStart(System.DateTime now)
+			{
+			    BinocLetGoMouse();
+			    bool held = _bnKeyDown;
+			    BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomIn, false);
+			    _bnKeyDown = false;
+			    _bnLeave = 0;
+			    _bnLeaveAt = now;
+			    _bnLeaveHow = held ? "let go of the zoom key" : "waited";
+			    _bnState = 5;
+			}
+			
+			// where to aim from where the bot stands: at the object you scanned (found again by its name near where it was), corrected
+			// by how you aimed at it from where you stood; without it, the way you aimed
+			static void BinocWant(System.Numerics.Vector3 spot, float recYaw, float recPitch, bool hasAt, System.Numerics.Vector3 at, string atName)
+			{
+			    _bnWantYaw = recYaw;
+			    _bnWantPitch = recPitch;
+			    var me = BuddyCron.Core.Player;
+			    if (!hasAt || me == null)
+			        return;
+			    System.Numerics.Vector3 tgt = at;
+			    float best = 3f;
+			    try
+			    {
+			        foreach (var p in BuddyCron.Managers.HeroObjectManager.GetObjects<BuddyCron.Objects.HeroPlaceable>())
+			            if (p != null && p.IsValid && p.Name == atName)
+			            {
+			                float d = System.Numerics.Vector3.Distance(p.Location, at);
+			                if (d < best) { best = d; tgt = p.Location; }
+			            }
+			    }
+			    catch { }
+			    var eye = new System.Numerics.Vector3(0f, 0.17f, 0f);
+			    float ny, np, ry, rp;
+			    BinocDir(me.Location + eye, tgt, out ny, out np);
+			    BinocDir(spot + eye, at, out ry, out rp);
+			    if (!float.IsNaN(recYaw) && !float.IsNaN(recPitch))
+			    {
+			        _bnWantYaw = BuddyCron.Helpers.HeroMath.MungeHeadingDegrees(ny + BinocDiff(recYaw, ry));
+			        _bnWantPitch = np + (recPitch - rp);
+			    }
+			    else
+			    {
+			        _bnWantYaw = ny;
+			        _bnWantPitch = np;
+			    }
+			}
+			
+			// before the item: start this scan, and face the way to aim (BuddyCron's own turn; the view opens where the camera looks)
+			static void BinocStart(System.Numerics.Vector3 spot, float recYaw, float recPitch, bool hasAt, System.Numerics.Vector3 at, string atName)
+			{
+			    BinocStop();
+			    _bnMoves = 0;
+			    _bnMode = 0;
+			    _bnZoomTry = 0;
+			    _bnLastDx = 0;
+			    _bnLastDy = 0;
+			    _bnNoMove = 0;
+			    _bnGainX = 0f;
+			    _bnGainY = 0f;
+			    _bnLayerLooked = false;
+			    BinocLayer();
+			    BinocWant(spot, recYaw, recPitch, hasAt, at, atName);
+			    float cy, cp;
+			    bool cam = BinocCamera(out cy, out cp);
+			    BinocLog("aim at heading " + BinocF(_bnWantYaw) + ", " + BinocF(_bnWantPitch) + " up" + (hasAt ? " (" + atName + ")" : string.Empty) +
+			             "; the camera looks at " + (cam ? BinocF(cy) + ", " + BinocF(cp) + " up" : "(not read)"));
+			    try
+			    {
+			        if (!float.IsNaN(_bnWantYaw))
+			            BuddyCron.Managers.MovementManager.Rotate(_bnWantYaw);
+			    }
+			    catch { }
+			}
+			
+			// one round of aiming with the mouse: 0 = still aiming, 1 = done (aimed, or it can't)
+			static int BinocAimMouse(System.DateTime now, float tol, double most)
+			{
+			    float cy, cp;
+			    if (!BinocCamera(out cy, out cp))
+			    {
+			        BinocLog("the camera can't be read: zooming where it looks");
+			        return 1;
+			    }
+			    if (_bnLastDx != 0 || _bnLastDy != 0)
+			    {
+			        // what the last move did (the game shows it a frame or two later)
+			        if ((now - _bnMoveAt).TotalMilliseconds < 160)
+			            return 0;
+			        float my = BinocDiff(cy, _bnLastYaw), mp = cp - _bnLastPitch;
+			        bool moved = false;
+			        if (_bnLastDx != 0 && System.Math.Abs(my) >= 0.05f)
+			        {
+			            float g = my / _bnLastDx;
+			            _bnGainX = _bnGainX != 0f && (g > 0f) == (_bnGainX > 0f) ? 0.5f * (_bnGainX + g) : g;
+			            moved = true;
+			        }
+			        if (_bnLastDy != 0 && System.Math.Abs(mp) >= 0.05f)
+			        {
+			            float g = mp / _bnLastDy;
+			            _bnGainY = _bnGainY != 0f && (g > 0f) == (_bnGainY > 0f) ? 0.5f * (_bnGainY + g) : g;
+			            moved = true;
+			        }
+			        _bnLastDx = 0;
+			        _bnLastDy = 0;
+			        if (!moved && _bnGainX == 0f && _bnGainY == 0f && ++_bnNoMove >= 2)
+			        {
+			            _bnNoMove = 0;
+			            if (_bnState != 2)
+			            {
+			                // (while it waits for the scan: no more moves)
+			                _bnMode = 2;
+			                return 1;
+			            }
+			            if (_bnMode == 0)
+			            {
+			                // moving the mouse alone didn't turn the view: with the left button held
+			                BinocLog("moving the mouse didn't turn the view: trying with the left button held");
+			                _bnMode = 1;
+			                BinocButton(true, true);
+			                return 0;
+			            }
+			            BinocLetGoMouse();
+			            BinocLog("the mouse didn't turn the view either way: zooming where it looks");
+			            _bnMode = 2;
+			            return 1;
+			        }
+			    }
+			    float ey = BinocDiff(_bnWantYaw, cy), ep = _bnWantPitch - cp;
+			    bool done = System.Math.Abs(ey) <= tol && System.Math.Abs(ep) <= tol;
+			    if (done || _bnMoves >= 60 || (now - _bnStepAt).TotalSeconds > most)
+			    {
+			        if (_bnState == 2)
+			            BinocLog((done ? "aimed" : "couldn't aim all the way") + ": the camera looks at " + BinocF(cy) + ", " + BinocF(cp) + " up (off by " +
+			                     BinocF(ey) + " and " + BinocF(ep) + ") after " + _bnMoves + " mouse moves" + (_bnMode == 1 ? " with the left button held" : string.Empty));
+			        return 1;
+			    }
+			    int dx = 0, dy = 0;
+			    if (System.Math.Abs(ey) > tol)
+			        dx = _bnGainX == 0f ? (ey > 0f ? 30 : -30) : (int)System.Math.Round(ey / _bnGainX);
+			    if (System.Math.Abs(ep) > tol)
+			        dy = _bnGainY == 0f ? (ep > 0f ? -30 : 30) : (int)System.Math.Round(ep / _bnGainY);
+			    if (dx == 0 && System.Math.Abs(ey) > tol) dx = ey > 0f ? 1 : -1;
+			    if (dy == 0 && System.Math.Abs(ep) > tol) dy = ep > 0f ? -1 : 1;
+			    dx = System.Math.Max(-400, System.Math.Min(400, dx));
+			    dy = System.Math.Max(-400, System.Math.Min(400, dy));
+			    _bnLastYaw = cy;
+			    _bnLastPitch = cp;
+			    _bnLastDx = dx;
+			    _bnLastDy = dy;
+			    _bnMoveAt = now;
+			    _bnMoves++;
+			    BinocMouse(dx, dy);
+			    return 0;
+			}
+			
+			// after the item: 0 = still working (the hook waits), 1 = done (zoomed in and waited for the scan, or it couldn't)
+			static int BinocAim()
+			{
+			    var now = System.DateTime.Now;
+			    if (_bnState == 0)
+			    {
+			        _bnState = 1;
+			        _bnAt = now;
+			    }
+			    if (_bnState == 1)
+			    {
+			        int open = BinocOpen();
+			        double waited = (now - _bnAt).TotalSeconds;
+			        if (open == 1 || (open == -1 && waited > 0.8))
+			        {
+			            _bnState = 2;
+			            _bnStepAt = now;
+			            _bnFront = BinocGameInFront();
+			            bool layer = BinocLayer() != null;
+			            BinocLog((open == 1 ? "the view is open" : "the game doesn't say if the view is open: aiming anyway") +
+			                     (_bnFront ? "; the game is in front: aiming with the mouse" : "; the game isn't the window in front, so the bot won't move the mouse") +
+			                     (layer ? "; found the binoculars' own controls" : "; the binoculars' own controls weren't found"));
+			            if (float.IsNaN(_bnWantYaw) || float.IsNaN(_bnWantPitch))
+			            {
+			                BinocLog("no aim recorded: zooming where it looks");
+			                _bnState = 3;
+			                _bnStepAt = now;
+			            }
+			            else if (!_bnFront)
+			            {
+			                _bnState = 3;
+			                _bnStepAt = now;
+			            }
+			            return 0;
+			        }
+			        if (waited < 4)
+			            return 0;
+			        BinocLog("the view didn't open after the item");
+			        BinocStop();
+			        return 1;
+			    }
+			    if (_bnState == 5)
+			    {
+			        // left = the game says the view is shut and the zoom is back to normal; else one more way every 1.5 s
+			        int vo = BinocOpen(), vz = BinocZoom();
+			        if (vo != 1 && vz != 2 && vz != 3 && vz != 4)
+			        {
+			            BinocLog("left the view (" + _bnLeaveHow + "; view " + vo + ", zoom " + vz + ")");
+			            BinocStop();
+			            return 1;
+			        }
+			        if ((now - _bnLeaveAt).TotalSeconds < 1.5)
+			            return 0;
+			        _bnLeave++;
+			        _bnLeaveAt = now;
+			        if (_bnLeave == 1)
+			        {
+			            if (vo == 1)
+			            {
+			                bool took = BinocCancel();
+			                _bnLeaveHow = "Escape on the binoculars' own controls (" + (took ? "taken" : "not taken") + ")";
+			            }
+			            else
+			            {
+			                BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomIn, false);
+			                bool took = BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomOut, true);
+			                BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomOut, false);
+			                _bnLeaveHow = "the zoom stayed (zoom " + vz + "): zoom out key (" + (took ? "taken" : "not taken") + ")";
+			            }
+			            BinocLog("still in the view (view " + vo + ", zoom " + vz + "): " + _bnLeaveHow);
+			            return 0;
+			        }
+			        if (_bnLeave == 2 && vo == 1 && BinocGameInFront())
+			        {
+			            // the Escape key itself, only while the game says the view is open and the game is the window in front
+			            BinocKeybd(0x1B, 0, 0u, System.UIntPtr.Zero);
+			            BinocKeybd(0x1B, 0, 0x0002u, System.UIntPtr.Zero);
+			            _bnLeaveHow = "the Escape key";
+			            BinocLog("still in the view (view " + vo + ", zoom " + vz + "): pressed the Escape key");
+			            return 0;
+			        }
+			        if (_bnLeave < 3)
+			            return 0;
+			        BinocLog("couldn't leave the view (view " + vo + ", zoom " + vz + ", tried: " + _bnLeaveHow + "): going on");
+			        BinocStop();
+			        return 1;
+			    }
+			    if (BinocOpen() == 0)
+			    {
+			        BinocLog(_bnState == 4 ? "the view closed (zoom " + BinocZoom() + ")" : "the view closed before the scan");
+			        BinocLeaveStart(now);
+			        return 0;
+			    }
+			    if (_bnState == 2)
+			    {
+			        if (BinocAimMouse(now, 0.6f, 6) == 0)
+			            return 0;
+			        BinocLetGoMouse();
+			        _bnState = 3;
+			        _bnStepAt = now;
+			        return 0;
+			    }
+			    if (_bnState == 3)
+			    {
+			        // zoom in: the binoculars' own zoom key held down, else the mouse wheel, else the right button held; each checked by
+			        // the game's zoom (when the game doesn't say: the key taken, or tried them all)
+			        int z = BinocZoom();
+			        bool zoomed = z == 2 || z == 4;
+			        if (!zoomed && _bnZoomTry > 0 && (now - _bnZoomAt).TotalSeconds < 1.2)
+			            return 0;
+			        if (!zoomed && z != -1 && _bnZoomTry < 3)
+			        {
+			            bool front = BinocGameInFront();
+			            if (_bnZoomTry == 0)
+			            {
+			                _bnKeyDown = BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomIn, true);
+			                BinocLog("zoom key held on the binoculars' own controls: " + (_bnKeyDown ? "taken" : "not taken"));
+			            }
+			            else if (_bnZoomTry == 1)
+			            {
+			                if (_bnKeyDown) { BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomIn, false); _bnKeyDown = false; }
+			                if (front) BinocMouseEvent(0x0800u, 0, 0, 120u, System.UIntPtr.Zero);
+			                BinocLog(front ? "the zoom key didn't zoom: mouse wheel up" : "the zoom key didn't zoom, and the game isn't in front for the mouse");
+			            }
+			            else
+			            {
+			                if (front) BinocButton(false, true);
+			                BinocLog(front ? "the wheel didn't zoom: right button held" : "the wheel wasn't tried: the game isn't in front");
+			            }
+			            _bnZoomTry++;
+			            _bnZoomAt = now;
+			            return 0;
+			        }
+			        if (z == -1 && _bnZoomTry == 0)
+			        {
+			            _bnKeyDown = BinocKey(BuddyCron.sysInputEvent.MacroBinocularsZoomIn, true);
+			            BinocLog("the game doesn't say the zoom; zoom key held: " + (_bnKeyDown ? "taken" : "not taken"));
+			            _bnZoomTry = 3;
+			            _bnZoomAt = now;
+			            return 0;
+			        }
+			        if (!zoomed && _bnRightDown)
+			            BinocButton(false, false);
+			        BinocLog(zoomed ? "zoomed in" : z == -1 ? "the game doesn't say the zoom: waiting for the scan" : "couldn't zoom in (zoom " + z + "): waiting for the scan where it looks");
+			        _bnState = 4;
+			        _bnStepAt = now;
+			        _bnMoves = 0;
+			        return 0;
+			    }
+			    if (_bnState == 4)
+			    {
+			        // the scan takes a few seconds once zoomed in; the view stays on it with small mouse moves
+			        if (_bnFront && _bnMode == 0 && BinocGameInFront() && !float.IsNaN(_bnWantYaw))
+			            BinocAimMouse(now, 0.4f, 15);
+			        if (BinocCounted())
+			        {
+			            BinocLog("the scan counted after " + ((now - _bnStepAt).TotalSeconds).ToString("0.0") + " s: leaving the view");
+			            BinocLeaveStart(now);
+			            return 0;
+			        }
+			        if ((now - _bnStepAt).TotalSeconds < 15)
+			            return 0;
+			        BinocLog("waited for the scan (zoom " + BinocZoom() + ", view " + BinocOpen() + "): leaving the view");
+			        BinocLeaveStart(now);
+			        return 0;
+			    }
+			    BinocStop();
+			    return 1;
+			}
+			
+		]]></CodeChunk>
+		<CodeChunk Name="UseInOrder1State" Type="Definition"><![CDATA[
+			static int _r1_i, _r1_t, _r1_wi = -1;
+			static bool _r1_p, _r1_s, _r1_ok, _r1_w;
+			static System.DateTime _r1_next, _r1_last, _r1_at, _r1_done, _r1_ws, _r1_tw;
+		]]></CodeChunk>
+		<CodeChunk Name="UseInOrder1" Type="Hook"><![CDATA[
+			var names = new[] { "Scanner" };
+			var npcs = new[] { "" };
+			var isAbility = new[] { false };
+			var openWith = new[] { "" };
+			var deadOnly = new[] { false };
+			var inFight = new[] { false };
+			var useRange = new[] { 1.5f };
+			var healthAt = new[] { 0f };
+			var hasSpot = new[] { true };
+			var spots = new[] { new System.Numerics.Vector3(223.454f, 13.754f, 94.968f) };
+			var binoc = new[] { true };
+			var aimYaw = new[] { -174.865f };
+			var aimPitch = new[] { 15.75f };
+			var hasAimAt = new[] { true };
+			var aimAt = new[] { new System.Numerics.Vector3(223.92f, 15.201f, 102.797f) };
+			var aimName = new[] { "Revanite Tent" };
+			var scanQ = new[] { 0xE0007EC3F5A3CF10UL };
+			var scanB = new[] { 1u };
+			var scanS = new[] { 2u };
+			var me = BuddyCron.Core.Player;
+			var now = System.DateTime.Now;
+			if ((now - _r1_last).TotalSeconds > 60) { _r1_i = 0; _r1_t = 0; _r1_p = false; _r1_s = false; _r1_wi = -1; _r1_next = now; }
+			_r1_last = now;
+			if (_r1_i >= names.Length) { if ((now - _r1_done).TotalSeconds > 150) { _r1_i = 0; _r1_t = 0; _r1_p = false; _r1_s = false; _r1_wi = -1; _r1_next = now; } return false; }
+			if (me.IsCasting) { if (_r1_p) _r1_s = true; return true; }
+			if (_r1_p && _r1_s && binoc[_r1_i]) { if (me.IsDead || me.InCombat) { BinocStop(); BinocCancel(); _r1_p = false; _r1_s = false; return false; } if (BinocAim() == 0) return true; }
+			if (_r1_p && _r1_s) { _r1_i++; _r1_t = 0; _r1_p = false; _r1_s = false; _r1_next = now.AddSeconds(1.5); if (_r1_i >= names.Length) _r1_done = now; return true; }
+			if (now < _r1_next) return true;
+			if (_r1_p && (now - _r1_at).TotalSeconds < 1.5) return true;
+			if (_r1_p && _r1_ok && binoc[_r1_i]) { _r1_s = true; return true; }
+			if (_r1_p && _r1_ok) { _r1_i++; _r1_t = 0; _r1_p = false; _r1_next = now.AddSeconds(1.5); if (_r1_i >= names.Length) _r1_done = now; return true; }
+			if (me.IsDead || (me.InCombat && !inFight[_r1_i])) { BinocStop(); if (_r1_w) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _r1_w = false; } _r1_p = false; _r1_wi = -1; return false; }
+			if (_r1_t >= 4) { _r1_i++; _r1_t = 0; _r1_p = false; _r1_next = now.AddSeconds(1.5); if (_r1_i >= names.Length) _r1_done = now; return true; }
+			if (_r1_wi != _r1_i) { _r1_wi = _r1_i; _r1_ws = now; _r1_tw = System.DateTime.MinValue; }
+			if (hasSpot[_r1_i] && _r1_tw == System.DateTime.MinValue && (now - _r1_ws).TotalSeconds < 120 && System.Numerics.Vector3.Distance(me.Location, spots[_r1_i]) > 1.5f) { _r1_w = true; return false; }
+			if (binoc[_r1_i] && hasSpot[_r1_i] && (now - _r1_ws).TotalSeconds < 30 && System.Numerics.Vector3.Distance(me.Location, spots[_r1_i]) > 0.25f) { _r1_w = true; BuddyCron.Navigation.Navigator.PlayerMover.MoveTowards(spots[_r1_i]); return true; }
+			BuddyCron.Objects.HeroCharacter target = null;
+			if (npcs[_r1_i].Length > 0)
+			    foreach (var c in BuddyCron.Managers.HeroObjectManager.GetObjects<BuddyCron.Objects.HeroCharacter>())
+			        if (c != null && c.IsValid && c.Name == npcs[_r1_i] && c.IsDead == deadOnly[_r1_i] && (!hasSpot[_r1_i] || System.Numerics.Vector3.Distance(c.Location, spots[_r1_i]) < 10f) && (target == null || c.Distance < target.Distance)) target = c;
+			if (target == null && npcs[_r1_i].Length > 0 && !isAbility[_r1_i]) { _r1_t++; _r1_next = now.AddSeconds(1.5); return true; }
+			if (target != null && me.InCombat && healthAt[_r1_i] > 0f && target.HealthPercent > healthAt[_r1_i]) { _r1_p = false; return false; }
+			if (target != null && target.Distance > useRange[_r1_i])
+			{
+			    if (_r1_tw == System.DateTime.MinValue) _r1_tw = now;
+			    if ((now - _r1_tw).TotalSeconds < 20) { _r1_w = true; BuddyCron.Navigation.Navigator.PlayerMover.MoveTowards(target.Location); return true; }
+			}
+			BuddyCron.Navigation.Navigator.PlayerMover.MoveStop();
+			_r1_w = false;
+			_r1_ok = false;
+			if (binoc[_r1_i]) { _bnQ = scanQ[_r1_i]; _bnB = scanB[_r1_i]; _bnS = scanS[_r1_i]; BinocStart(spots[_r1_i], aimYaw[_r1_i], aimPitch[_r1_i], hasAimAt[_r1_i], aimAt[_r1_i], aimName[_r1_i]); if (BinocOpen() == 1) { _r1_p = true; _r1_s = true; _r1_at = now; _r1_t++; return true; } }
+			if (isAbility[_r1_i])
+			{
+			    if (openWith[_r1_i].Length > 0 && !BuddyCron.Managers.AbilityManager.HasAbility(names[_r1_i]))
+			    {
+			        var opener = System.Linq.Enumerable.FirstOrDefault(BuddyCron.Core.Me.QuestItems, i => i.Name == openWith[_r1_i])
+			                ?? System.Linq.Enumerable.FirstOrDefault(BuddyCron.Core.Me.Backpack, i => i.Name == openWith[_r1_i]);
+			        if (opener != null) opener.Use();
+			        _r1_t++; _r1_next = now.AddSeconds(3); return true;
+			    }
+			    _r1_ok = BuddyCron.Managers.AbilityManager.Cast(names[_r1_i], target ?? (BuddyCron.Objects.HeroCharacter)me, false).Success;
+			}
+			else
+			{
+			    var item = System.Linq.Enumerable.FirstOrDefault(BuddyCron.Core.Me.QuestItems, i => i.Name == names[_r1_i])
+			            ?? System.Linq.Enumerable.FirstOrDefault(BuddyCron.Core.Me.Backpack, i => i.Name == names[_r1_i]);
+			    if (item == null) { _r1_i++; _r1_t = 0; _r1_p = false; _r1_s = false; _r1_next = now.AddSeconds(1.5); if (_r1_i >= names.Length) _r1_done = now; return true; }
+			    try { var ab = item.Ability; _r1_ok = ab != null && ab.CastingTime <= 0f && ab.ChannelingTime <= 0f; } catch { _r1_ok = false; }
+			    if (target != null) item.UseAbility(target); else item.Use();
+			}
+			_r1_p = true; _r1_s = false; _r1_at = now; _r1_t++;
 			return true;
 		]]></CodeChunk>
 	</CodeChunks>
 
 	<Questing>
-		<!-- Pick up [DAILY] Confederacy -->
-		<If Condition="(not HasQuest(0xE0004A2829872B16)) and (not IsQuestComplete(0xE0004A2829872B16))">
-			<PickUpQuest QuestName="[DAILY] Confederacy" QuestId="0xE0004A2829872B16" SearchRadius="20" UseRange="20" GiverName="Mission Terminal" XYZ="344.964,40.15,14.503" />
-		</If>
-		<!-- Pick up [DAILY] The Devoted Ones -->
-		<If Condition="(not HasQuest(0xE0000FF1639BC9A1)) and (not IsQuestComplete(0xE0000FF1639BC9A1))">
-			<PickUpQuest QuestName="[DAILY] The Devoted Ones" QuestId="0xE0000FF1639BC9A1" SearchRadius="20" UseRange="20" GiverName="Mission Terminal" XYZ="344.964,40.15,14.503" />
-		</If>
-		<!-- Pick up [WEEKLY] Daily Area: Yavin 4 -->
-		<If Condition="((not HasQuest(0xE00029D46BB4EA8D))) and ((not ((HasQuest(0xE0004A2829872B16) and not IsQuestComplete(0xE0004A2829872B16)) or (HasQuest(0xE0000FF1639BC9A1) and not IsQuestComplete(0xE0000FF1639BC9A1)) or (HasQuest(0xE0007EC3F5A3CF10) and not IsQuestComplete(0xE0007EC3F5A3CF10)) or (HasQuest(0xE00074C9A6567C0F) and not IsQuestComplete(0xE00074C9A6567C0F)) or (HasQuest(0xE000AE0639786886) and not IsQuestComplete(0xE000AE0639786886)) or (HasQuest(0xE0008015AD0AF9C8) and not IsQuestComplete(0xE0008015AD0AF9C8)) or (HasQuest(0xE000D0A60DF8B9CA) and not IsQuestComplete(0xE000D0A60DF8B9CA)) or (HasQuest(0xE0009E9FAED31D0C) and not IsQuestComplete(0xE0009E9FAED31D0C)))) or (((Me.Position.X - (344.964)) ** 2 + (Me.Position.Z - (14.503)) ** 2) &lt; 400))">
-			<MoveTo QuestId="1" Name="Mission Terminal" XYZ="344.964,40.15,14.503" />
-			<Hook Name="TakeWeekly_B4EA8D_1" Operation="I" Index="0" Location="TreeStart" />
+		<!-- Take [DAILY] Confederacy, [DAILY] The Devoted Ones and [WEEKLY] Daily Area: Yavin 4 at the Mission Terminal: one click, each mission by its id, then the window is closed -->
+		<If Condition="((not HasQuest(0xE0004A2829872B16)) and (not IsQuestComplete(0xE0004A2829872B16))) or ((not HasQuest(0xE0000FF1639BC9A1)) and (not IsQuestComplete(0xE0000FF1639BC9A1))) or (((not HasQuest(0xE00029D46BB4EA8D))) and ((not ((HasQuest(0xE0004A2829872B16) and not IsQuestComplete(0xE0004A2829872B16)) or (HasQuest(0xE0000FF1639BC9A1) and not IsQuestComplete(0xE0000FF1639BC9A1)) or (HasQuest(0xE0007EC3F5A3CF10) and not IsQuestComplete(0xE0007EC3F5A3CF10)) or (HasQuest(0xE00074C9A6567C0F) and not IsQuestComplete(0xE00074C9A6567C0F)) or (HasQuest(0xE000AE0639786886) and not IsQuestComplete(0xE000AE0639786886)) or (HasQuest(0xE0008015AD0AF9C8) and not IsQuestComplete(0xE0008015AD0AF9C8)) or (HasQuest(0xE000D0A60DF8B9CA) and not IsQuestComplete(0xE000D0A60DF8B9CA)) or (HasQuest(0xE0009E9FAED31D0C) and not IsQuestComplete(0xE0009E9FAED31D0C)))) or (((Me.Position.X - (344.964)) ** 2 + (Me.Position.Z - (14.503)) ** 2) &lt; 400)))">
+			<NoCombatMoveTo QuestId="1" Name="Mission Terminal" XYZ="344.964,40.15,14.503" Distance="0.45" />
+			<Hook Name="TerminalTake" Operation="I" Index="0" Location="TreeStart" />
 			<WaitTimer QuestId="1" WaitTime="1" />
-			<Hook Name="TakeWeekly_B4EA8D_1" Operation="R" Location="TreeStart" />
+			<Hook Name="TerminalTake" Operation="R" Location="TreeStart" />
 		</If>
 		<!-- Pick up [DAILY] Chopping Block -->
 		<If Condition="(not HasQuest(0xE0007EC3F5A3CF10)) and (not IsQuestComplete(0xE0007EC3F5A3CF10))">
@@ -188,31 +910,53 @@
 					</GrindArea>
 				</Grind>
 			</If>
+
+			<!-- === CONSOLE STATION 4 === -->
+			<If Condition="HasQuest(0xE000AE0639786886) and not IsBranchStepComplete(0xE000AE0639786886, 1, 2)">
+				<UseObject ObjectName="Guard Console" QuestId="0xE000AE0639786886" BranchId="1" StepId="2" UseRange="10" IgnoreLOS="True" WaitTime="3000" BlacklistDuration="60" XYZ="238.596,14.104,67.793" />
+				<Grind While="HasQuest(0xE000AE0639786886) and not IsBranchStepComplete(0xE000AE0639786886, 1, 2) and Me.InCombat">
+					<GrindArea Name="Clear Spawned Droids - Station 4">
+			        <MinLevel>1</MinLevel>
+			        <MaxLevel>100</MaxLevel>
+						<Mobs><Mob>Intermediate Training Droid</Mob><Mob>Advanced Training Droid</Mob></Mobs>
+						<Hotspots><Hotspot Name="Defend Console 4" XYZ="238.596,14.104,67.793" /></Hotspots>
+					</GrindArea>
+				</Grind>
+			</If>
 		</If>
 
 
-        <!-- [DAILY] The Devoted Ones: Universal Kill & Patrol Loop -->
-        <If Condition="HasQuest(0xE0000FF1639BC9A1) and (not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 0, 2) or not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 1, 4) or not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 2, 19))">
-        	<Grind While="HasQuest(0xE0000FF1639BC9A1) and (not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 0, 2) or not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 1, 4) or not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 2, 19))">
-    		<GrindArea Name="The Devoted Ones: Full Camp Patrol">
+        <!-- [DAILY] The Devoted Ones: Defeat Revanite Overseers -->
+        <If Condition="HasQuest(0xE0000FF1639BC9A1) and not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 0, 2)">
+        	<Grind While="HasQuest(0xE0000FF1639BC9A1) and not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 0, 2)">
+    		<GrindArea Name="The Devoted Ones: Defeat Revanite Overseers">
 			<MinLevel>1</MinLevel>
 			<MaxLevel>100</MaxLevel>
 			<Mobs>
 				<Mob>Revanite Overseer</Mob>
-				<Mob>Revanite Loyalist</Mob>
-				<Mob>Revanite Partisan</Mob>
-				<Mob>Revanite Follower</Mob>
 			</Mobs>
 			<Hotspots>
-				<!-- === OVERSEER SPOTS === -->
 				<Hotspot Name="Overseer" XYZ="237.619,13.643,60.138" />
 				<Hotspot Name="Overseer" XYZ="226.546,14.238,77.893" />
 				<Hotspot Name="Overseer" XYZ="221.722,14.236,62.117" />
 				<Hotspot Name="Overseer" XYZ="214.729,13.942,65.119" />
 				<Hotspot Name="Overseer" XYZ="218.437,13.495,79.150" />
 				<Hotspot Name="Overseer" XYZ="225.367,14.237,76.705" />
+			</Hotspots>
+    		</GrindArea>
+    	    </Grind>
+        </If>
 
-				<!-- === LOYALIST SPOTS === -->
+        <!-- [DAILY] The Devoted Ones: Defeat Revanite Loyalists -->
+        <If Condition="HasQuest(0xE0000FF1639BC9A1) and not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 1, 4)">
+        	<Grind While="HasQuest(0xE0000FF1639BC9A1) and not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 1, 4)">
+    		<GrindArea Name="The Devoted Ones: Defeat Revanite Loyalists">
+			<MinLevel>1</MinLevel>
+			<MaxLevel>100</MaxLevel>
+			<Mobs>
+				<Mob>Revanite Loyalist</Mob>
+			</Mobs>
+			<Hotspots>
 				<Hotspot Name="Loyalist" XYZ="239.923,13.945,63.182" />
 				<Hotspot Name="Loyalist" XYZ="235.785,14.239,72.349" />
 				<Hotspot Name="Loyalist" XYZ="239.405,13.643,76.861" />
@@ -220,8 +964,22 @@
 				<Hotspot Name="Loyalist" XYZ="228.412,13.947,82.253" />
 				<Hotspot Name="Loyalist" XYZ="215.915,13.655,81.997" />
 				<Hotspot Name="Loyalist" XYZ="230.484,14.237,77.326" />
+			</Hotspots>
+    		</GrindArea>
+    	    </Grind>
+        </If>
 
-				<!-- === PARTISAN & FOLLOWER SPOTS === -->
+        <!-- [DAILY] The Devoted Ones: Defeat Revanite Partisans and Followers -->
+        <If Condition="HasQuest(0xE0000FF1639BC9A1) and not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 2, 19)">
+        	<Grind While="HasQuest(0xE0000FF1639BC9A1) and not IsTaskValueGreaterThan(0xE0000FF1639BC9A1, 2, 2, 19)">
+    		<GrindArea Name="The Devoted Ones: Defeat Revanite Partisans and Followers">
+			<MinLevel>1</MinLevel>
+			<MaxLevel>100</MaxLevel>
+			<Mobs>
+				<Mob>Revanite Partisan</Mob>
+				<Mob>Revanite Follower</Mob>
+			</Mobs>
+			<Hotspots>
 				<Hotspot Name="Follower" XYZ="239.423,13.944,63.673" />
 				<Hotspot Name="Follower" XYZ="235.456,14.243,71.848" />
 				<Hotspot Name="Partisan" XYZ="236.147,14.243,72.064" />
@@ -257,10 +1015,23 @@
 			<CompleteQuest QuestId="0xE0000FF1639BC9A1" />
 		</If>
 		<!-- [DAILY] Chopping Block: step 2 done (next: Destroy the Power Panel and Defeat the Revanite Commanders) -->
+		<!-- Binocular scan from the 22 Nov recording: stand where you stood, use the Scanner, turn and tilt the view with the mouse to where you aimed (the Revanite Tent), zoom in, wait for the scan. A pop-up if it does not happen. -->
 		<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)">
-			<MoveTo QuestId="1" XYZ="223.6447,13.64251,92.85917" />
-		<!--<UseItem QuestId="0xE0007EC3F5A3CF10" Item="Scanner" WaitTime="3500" Range="4" InCombat="False" BranchId="1" StepId="2" Radius="200" X="223.6447" Y="13.64251" Z="92.85917" />-->
-			<UserDialog Title="IMPORTANT" Message="Please use the scanner to complete mission '[DAILY] Chopping Block' and click Continue Profile on this window." />
+			<MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" />
+			<Hook Name="UseInOrder1" Operation="I" Index="0" Location="TreeStart" />
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><If Condition="(((Me.Position.X - (223.454)) ** 2 + (Me.Position.Y - (13.754)) ** 2 + (Me.Position.Z - (94.968)) ** 2) &gt; 1)"><MoveTo QuestId="1" Name="Where you used Scanner" QuickTravel="False" XYZ="223.454,13.754,94.968" /></If><WaitTimer QuestId="1" WaitTime="5" /></If>
+			<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 2)"><UserDialog Title="Binoculars" Message="The bot couldn't finish the scan. Use the Scanner yourself, aim at the Revanite Tent and scan it, then press Continue Profile." IsBotContinueAllowed="True" /></If>
+			<Hook Name="UseInOrder1" Operation="R" Location="TreeStart" />
 		</If>
 		<!-- [DAILY] Chopping Block: step 3 done (next: Return to Lord Ray'en) -->
 		<If Condition="HasQuest(0xE0007EC3F5A3CF10) and not IsBranchStepComplete(0xE0007EC3F5A3CF10, 1, 3)">
@@ -319,6 +1090,10 @@
 			  <Hotspot Name="Altar" XYZ="154.8743,15.74421,49.77652" />
 			  <Hotspot Name="Altar" XYZ="162.3261,15.7433,44.17598" />
 			  <Hotspot Name="Altar" XYZ="165.0337,15.7433,42.46116" />
+			  <Hotspot Name="Altar" XYZ="162.7493,15.7423,49.9245" />
+			  <Hotspot Name="Altar" XYZ="162.0312,15.7434,52.5086" />
+			  <Hotspot Name="Altar" XYZ="145.5163,15.9057,69.5582" />
+			  <Hotspot Name="Altar" XYZ="146.2244,15.74,71.8763" />
 			  </Hotspots>
 			</UseObject>
 		 </If>
