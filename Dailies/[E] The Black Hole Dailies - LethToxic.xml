@@ -57,6 +57,55 @@
 			_offTableMoving = true;
 			return true;
 		]]></CodeChunk>
+		<!-- The End of Torvix: the Torvix Security Officer comes with adds.
+		     While an add is still fighting you, this keeps the bot on the nearest add, so the Officer dies last. -->
+		<CodeChunk Name="OfficerLast" Type="Hook"><![CDATA[
+			try
+			{
+			    var me = BuddyCron.Core.Player;
+			    if (me == null || me.IsDead || !me.InCombat) return false;
+			    var cur = BuddyCron.Core.Target;
+			    if (cur == null || cur.IsDead || cur.Name != "Torvix Security Officer") return false;
+			    var ids = me.AttackerIds;
+			    BuddyCron.Objects.HeroCharacter best = null;
+			    foreach (var c in BuddyCron.Managers.HeroObjectManager.GetObjects<BuddyCron.Objects.HeroCharacter>())
+			    {
+			        if (c == null || !c.IsValid || c.IsDead || c.HealthPercent <= 0f || !c.IsTargetable) continue;
+			        if (c.Name == "Torvix Security Officer") continue;
+			        if (!System.Linq.Enumerable.Contains(ids, c.NodeId)) continue;
+			        if (best == null || c.Distance < best.Distance) best = c;
+			    }
+			    if (best != null) best.SetTarget();
+			}
+			catch { }
+			return false;
+		]]></CodeChunk>
+		<!-- Glow: an Anti-rad Injector only works once the last one has worn off.
+		     When Radiation Resistance runs out and Radiation Poisoning starts, this uses a new injector right away. -->
+		<CodeChunk Name="AntiRadState" Type="Definition"><![CDATA[
+			static System.DateTime _antiRadNext;
+		]]></CodeChunk>
+		<CodeChunk Name="AntiRad" Type="Hook"><![CDATA[
+			try
+			{
+			    var me = BuddyCron.Core.Player;
+			    if (me == null || me.IsDead) return false;
+			    var now = System.DateTime.Now;
+			    if (now < _antiRadNext) return false;
+			    bool prot = me.HasBuff("Radiation Resistance") || me.HasDebuff("Radiation Resistance");
+			    bool pois = me.HasDebuff("Radiation Poisoning") || me.HasBuff("Radiation Poisoning");
+			    if (prot || !pois) return false;
+			    BuddyCron.Objects.HeroItem it = null;
+			    foreach (var i in BuddyCron.Core.Me.QuestItems)
+			        if (it == null && i != null && i.IsValid && i.Name == "Anti-rad Injector") it = i;
+			    if (it == null) return false;
+			    _antiRadNext = now.AddSeconds(3);
+			    it.Use();
+			    Reborn.Utilities.Logging.Write("[Glow] Radiation Resistance ran out, using an Anti-rad Injector");
+			}
+			catch { }
+			return false;
+		]]></CodeChunk>
 	</CodeChunks>
 	<GrindAreas>
 		<GrindArea Name="[DAILY] Asset Liquidation: Defeat Torvix Forces (18/20) + [DAILY] Control the Battlefield:">
@@ -109,6 +158,9 @@
 			<Mobs>
 				<Mob>Torvix Bruiser</Mob>
 				<Mob>Torvix Security Officer</Mob>
+				<Mob>Torvix Corona Torch</Mob>
+				<Mob>Torvix Corona Scrapper</Mob>
+				<Mob>HyperMatter Assault Droid</Mob>
 			</Mobs>
 			<Hotspots>
 				<Hotspot Name="Torvix Bruiser" XYZ="-8.836,-11.561,24.538" />
@@ -272,8 +324,10 @@
 		</If>
 		<!-- [HEROIC 2+] The End of Torvix: step 4 done (next: Take Elevator to the Refinery Core) -->
 		<If Condition="HasQuest(0xE000D9F1A734F486) and not IsBranchStepComplete(0xE000D9F1A734F486, 1, 4)">
+			<Hook Name="OfficerLast" Operation="I" Index="0" Location="TreeStart" />
 			<Grind GrindRef="[HEROIC 2+] The End of Torvix: step 4 done (next: Take Elevator to the Refinery Core)" While="HasQuest(0xE000D9F1A734F486) and not IsBranchStepComplete(0xE000D9F1A734F486, 1, 4)" />
 		</If>
+		<Hook Name="OfficerLast" Operation="R" Location="TreeStart" />
 		<!-- [HEROIC 2+] The End of Torvix: step 5 done (next: Breach the First Security Checkpoint) -->
 		<If Condition="HasQuest(0xE000D9F1A734F486) and not IsBranchStepComplete(0xE000D9F1A734F486, 1, 5)">
 			<Hook Name="OffTable" Operation="I" Index="0" Location="TreeStart" />
@@ -344,6 +398,10 @@
 		<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsBranchStepComplete(0xE000A7BF7FECDFDC, 1, 3)">
 			<Grind GrindRef="[DAILY] Glow: step 3 done (next: Reroute Hypermatter Pipelines)" While="HasQuest(0xE000A7BF7FECDFDC) and not IsBranchStepComplete(0xE000A7BF7FECDFDC, 1, 3)" />
 		</If>
+		<!-- [DAILY] Glow: from here on, a new Anti-rad Injector is used whenever the last one wears off -->
+		<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC)">
+			<Hook Name="AntiRad" Operation="I" Index="0" Location="TreeStart" />
+		</If>
 		<!-- [DAILY] Glow: Reroute Hypermatter Pipelines (1/4) -->
 		<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsTaskValueGreaterThan(0xE000A7BF7FECDFDC, 4, 0, 0)">
 			<UseObject ObjectName="Hypermatter Pipeline Controls" QuestId="0xE000A7BF7FECDFDC" BranchId="1" StepId="4" TaskId="0" TaskValue="0" UseRange="20" IgnoreLOS="True" WaitTime="3000" BlacklistDuration="5" Radius="2" XYZ="-4.463,-8.26,42.546" />
@@ -368,8 +426,9 @@
 		<If Condition="HasQuest(0xE000A590603D52BE) and not IsBranchStepComplete(0xE000A590603D52BE, 2, 2)">
 			<Grind GrindRef="Kill and loot Radiation Treatment Droid (your loot moved the game's helper quest - e.g. an" While="HasQuest(0xE000A590603D52BE) and not IsBranchStepComplete(0xE000A590603D52BE, 2, 2)" />
 		</If>
-		<If Condition="HasQuest(0xE000A590603D52BE) and not IsBranchStepComplete(0xE000A590603D52BE, 3, 2)">
-			<UseItem QuestId="0xE000A590603D52BE" BranchId="3" StepId="2" ItemName="Anti-rad Injector" WaitTime="3000" XYZ="0.303,-9.224,37.067">
+		<!-- Skipped while the last injector is still on (it can't be used again until it wears off) -->
+		<If Condition="HasQuest(0xE000A590603D52BE) and not IsBranchStepComplete(0xE000A590603D52BE, 3, 2) and not (Me.HasBuff('Radiation Resistance') or Me.HasDebuff('Radiation Resistance'))">
+			<UseItem QuestId="0xE000A590603D52BE" BranchId="3" StepId="2" ItemName="Anti-rad Injector" Condition="not (Me.HasBuff('Radiation Resistance') or Me.HasDebuff('Radiation Resistance'))" WaitTime="3000" XYZ="0.303,-9.224,37.067">
 				<Hotspots>
 					<Hotspot Name="Where you used it" XYZ="0.303,-9.224,37.067" />
 				</Hotspots>
@@ -390,9 +449,46 @@
 				<MoveTo QuestId="1" Name="Before the door / phase" XYZ="3.853,-8.477,41.162" />
 				<MoveTo QuestId="1" Name="Came out here" XYZ="-29.92,-1.098,43.018" />
 			</If>
-			<WaitTimer QuestId="1" WaitTime="35" />
+			<!-- Waits only until the reward is ready, 35 s at most -->
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
+			<If Condition="HasQuest(0xE000A7BF7FECDFDC) and not IsQuestComplete(0xE000A7BF7FECDFDC) and not any(r.QuestId == 0xE000A7BF7FECDFDC for r in Me.Quests.PendingQuestRewards)">
+				<WaitTimer QuestId="1" WaitTime="3" />
+			</If>
 			<CompleteQuest QuestId="0xE000A7BF7FECDFDC" />
 		</If>
+		<Hook Name="AntiRad" Operation="R" Location="TreeStart" />
 		<!-- [DAILY] Hypermatter Directive: step 2 done (next: Steal Emergency Hypermatter Supplies) -->
 		<If Condition="HasQuest(0xE0002D926943E4ED) and not IsBranchStepComplete(0xE0002D926943E4ED, 1, 2)">
 			<MoveTo QuestId="0xE0002D926943E4ED" Name="Where it ticked" XYZ="14.68,-0.078,4.139" />
