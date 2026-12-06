@@ -1658,6 +1658,107 @@
 			    return false;
 			}
 		]]></CodeChunk>
+		<CodeChunk Name="VossWritings12" Type="Hook"><![CDATA[
+			try
+			{
+			    string name = "Voss Writing";
+			    float[] ox = { -187.899f, -177.898f, -182.703f }, oy = { 4.3f, 4.4f, 4.3f }, oz = { 62.869f, 66.8f, 70.392f };
+			    float[] sx = { -187.694f, -178.397f, -182.971f }, sy = { 4.302f, 4.402f, 4.302f }, sz = { 62.469f, 66.941f, 70.079f };
+			    var center = new System.Numerics.Vector3(-182.833f, 4.33333f, 66.687f);
+			    float range = 7f;
+			    var me = BuddyCron.Core.Player;
+			    var now = System.DateTime.Now;
+			    if ((now - _vw_last).TotalSeconds > 120) { _vw_click = System.DateTime.MinValue; _vw_idle = System.DateTime.MinValue; _vw_said = System.DateTime.MinValue; _vw_steer = System.DateTime.MinValue; _vw_lock = 0; _vw_lockN = 0; _vw_mv = false; _vw_over = false; _vw_fought = false; _vw_spent.Clear(); }
+			    _vw_last = now;
+			    if (me == null) return false;
+			    if (!BuddyCron.Scripting.ConditionParser.HasQuest(0xE000F3F1AE99D09BUL) || BuddyCron.Scripting.ConditionParser.IsStepComplete(0xE000F3F1AE99D09BUL, 2) || BuddyCron.Scripting.ConditionParser.IsStepComplete(0xE0008ACAD70A8727UL, 5)) { if (!_vw_over) { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } _vw_over = true; Reborn.Utilities.Logging.Write("[Click] " + name + ": the game says this step is done"); } return false; }
+			    _vw_over = false;
+			    if (me.IsDead) { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } return false; }
+			    if (me.InCombat) { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } _vw_fought = true; return false; }
+			    if (me.IsInConversation) { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } return false; }
+			    if (me.IsCasting) { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } return true; }
+			    if (_vw_fought) { _vw_fought = false; _vw_lockN = 0; _vw_lockAt = now; _vw_steer = System.DateTime.MinValue; }
+			    if ((now - _vw_click).TotalSeconds < 1.5) return true;
+			    int cnt = 0;
+			    for (uint v = 0; v < 3; v++) { if (BuddyCron.Scripting.ConditionParser.IsTaskValueGreaterThan(0xE000F3F1AE99D09BUL, 2, 0, v)) cnt++; else break; }
+			    if (_vw_lock != 0 && _vw_lockN > 0)
+			    {
+			        if (cnt > _vw_cnt) { _vw_spent.Add(_vw_lock); _vw_lock = 0; _vw_lockN = 0; Reborn.Utilities.Logging.Write("[Click] " + name + ": the game counted it (" + cnt + " of 3)"); }
+			        else if ((now - _vw_click).TotalSeconds < 3) return true;
+			    }
+			    // Before the Force Field Controls only the 1st and 2nd writings are wanted: once 2 count, hand back to the profile.
+			    if (cnt >= 2) { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } return false; }
+			    var p = me.Location;
+			    BuddyCron.Objects.HeroPlaceable cur = null, best = null;
+			    float bestD = float.MaxValue;
+			    foreach (var o in BuddyCron.Managers.HeroObjectManager.GetObjects<BuddyCron.Objects.HeroPlaceable>())
+			    {
+			        if (o == null || !o.IsValid || o.Name != name) continue;
+			        if (_vw_lock != 0 && o.NodeId == _vw_lock) { cur = o; continue; }
+			        if (!o.IsUsable || _vw_spent.Contains(o.NodeId)) continue;
+			        if (System.Numerics.Vector3.DistanceSquared(o.Location, center) > range * range) continue;
+			        // in order: 1st, 2nd, 3rd writing (the lowest one still usable), not the nearest
+			        int wk = 0; float wd = float.MaxValue;
+			        for (int k = 0; k < ox.Length; k++) { float dk = System.Numerics.Vector3.DistanceSquared(o.Location, new System.Numerics.Vector3(ox[k], oy[k], oz[k])); if (dk < wd) { wd = dk; wk = k; } }
+			        float d = wk;
+			        if (d < bestD) { bestD = d; best = o; }
+			    }
+			    if (_vw_lock != 0 && (cur == null || !cur.IsUsable || _vw_lockN >= 3 || (_vw_lockN == 0 && (now - _vw_lockAt).TotalSeconds > 45)))
+			    {
+			        if (cur != null && cur.IsUsable) Reborn.Utilities.Logging.Write("[Click] " + name + ": left one it could not use");
+			        _vw_spent.Add(_vw_lock); _vw_lock = 0; cur = null; _vw_steer = System.DateTime.MinValue;
+			    }
+			    if (cur == null)
+			    {
+			        if (best == null)
+			        {
+			            // none usable now (used up, or someone else's): wait at the nearest spot you stood at; every minute
+			            // the ones left before may be tried again
+			            if (_vw_idle == System.DateTime.MinValue) _vw_idle = now;
+			            if ((now - _vw_idle).TotalSeconds > 60) { _vw_spent.Clear(); _vw_idle = now; }
+			            if ((now - _vw_said).TotalSeconds > 30) { _vw_said = now; Reborn.Utilities.Logging.Write("[Click] " + name + ": none can be used right now, waiting here (" + cnt + " of 3 done)"); }
+			            int nk = 0; float nd = float.MaxValue;
+			            for (int k = 0; k < sx.Length; k++) { float d = System.Numerics.Vector3.DistanceSquared(p, new System.Numerics.Vector3(sx[k], sy[k], sz[k])); if (d < nd) { nd = d; nk = k; } }
+			            if (nd > 0.0625f) { if (_vw_walk(new System.Numerics.Vector3(sx[nk], sy[nk], sz[nk]), name)) { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } } }
+			            else { if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; } }
+			            return true;
+			        }
+			        _vw_idle = System.DateTime.MinValue;
+			        cur = best; _vw_lock = best.NodeId; _vw_lockN = 0; _vw_lockAt = now; _vw_steer = System.DateTime.MinValue;
+			    }
+			    var ol = cur.Location;
+			    if (!cur.IsWithinInteractRange)
+			    {
+			        // walk to where you stood to use this one (the object itself often stands where nobody can stand),
+			        // then straight at it until the game says it is in reach
+			        int gk = 0; float gd = float.MaxValue;
+			        for (int k = 0; k < ox.Length; k++) { float d = System.Numerics.Vector3.DistanceSquared(ol, new System.Numerics.Vector3(ox[k], oy[k], oz[k])); if (d < gd) { gd = d; gk = k; } }
+			        var goal = new System.Numerics.Vector3(sx[gk], sy[gk], sz[gk]);
+			        bool there = System.Numerics.Vector3.DistanceSquared(p, goal) < 0.0625f;
+			        if (!there && _vw_steer == System.DateTime.MinValue) { if (!_vw_walk(goal, name)) return true; }
+			        if (_vw_steer == System.DateTime.MinValue) _vw_steer = now;
+			        if ((now - _vw_steer).TotalSeconds > 8)
+			        {
+			            if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; }
+			            Reborn.Utilities.Logging.Write("[Click] " + name + ": could not get in reach of one, trying another");
+			            _vw_spent.Add(_vw_lock); _vw_lock = 0; _vw_steer = System.DateTime.MinValue;
+			            return true;
+			        }
+			        BuddyCron.Navigation.Navigator.PlayerMover.MoveTowards(ol); _vw_mv = true;
+			        return true;
+			    }
+			    _vw_steer = System.DateTime.MinValue;
+			    if (_vw_mv) { BuddyCron.Navigation.Navigator.PlayerMover.MoveStop(); _vw_mv = false; }
+			    cur.Interact(); _vw_click = now; _vw_lockN++; _vw_cnt = cnt;
+			    Reborn.Utilities.Logging.Write("[Click] " + name + " (" + cnt + " of 3 done so far)");
+			    return true;
+			}
+			catch (System.Exception e)
+			{
+			    try { if ((System.DateTime.Now - _vw_err).TotalSeconds > 30) { _vw_err = System.DateTime.Now; Reborn.Utilities.Logging.Write("[Click] Voss Writing: " + e.Message); } } catch { }
+			    return false;
+			}
+		]]></CodeChunk>
 	</CodeChunks>
 
 	<GrindAreas>
@@ -2086,9 +2187,9 @@
 		</If>
 		<!-- Protected Writings (bonus): scan the 1st and 2nd Voss Writings while here, before the Force Field Controls (the 3rd is scanned after the controls) -->
 		<If Condition="HasQuest(0xE000F3F1AE99D09B) and not IsStepComplete(0xE000F3F1AE99D09B, 2) and not IsTaskValueGreaterThan(0xE000F3F1AE99D09B, 2, 0, 1) and HasQuest(0xE0008ACAD70A8727) and IsStepComplete(0xE0008ACAD70A8727, 3) and not IsStepComplete(0xE0008ACAD70A8727, 4) and Core.Player.AreaId == 0x400000019E9B4C48">
-			<Hook Name="VossWritings" Operation="I" Index="0" Location="TreeStart" />
+			<Hook Name="VossWritings12" Operation="I" Index="0" Location="TreeStart" />
 			<While Condition="HasQuest(0xE000F3F1AE99D09B) and not IsStepComplete(0xE000F3F1AE99D09B, 2) and not IsTaskValueGreaterThan(0xE000F3F1AE99D09B, 2, 0, 1) and HasQuest(0xE0008ACAD70A8727) and IsStepComplete(0xE0008ACAD70A8727, 3) and not IsStepComplete(0xE0008ACAD70A8727, 4) and Core.Player.AreaId == 0x400000019E9B4C48"><WaitTimer QuestId="1" WaitTime="2" /></While>
-			<Hook Name="VossWritings" Operation="R" Location="TreeStart" />
+			<Hook Name="VossWritings12" Operation="R" Location="TreeStart" />
 		</If>
 		<!-- Ancient Guardians: Disable the First Force Field Controls -->
 		<If Condition="HasQuest(0xE0008ACAD70A8727) and IsStepComplete(0xE0008ACAD70A8727, 3) and not IsStepComplete(0xE0008ACAD70A8727, 4) and not IsTaskComplete(0xE0008ACAD70A8727, 4, 0) and Core.Player.AreaId == 0x400000019E9B4C48">
@@ -2395,9 +2496,9 @@
 		</If>
 		<!-- Protected Writings (bonus): scan the 1st and 2nd Voss Writings while here, before the Force Field Controls (the 3rd is scanned after the controls) -->
 		<If Condition="HasQuest(0xE000F3F1AE99D09B) and not IsStepComplete(0xE000F3F1AE99D09B, 2) and not IsTaskValueGreaterThan(0xE000F3F1AE99D09B, 2, 0, 1) and HasQuest(0xE0008ACAD70A8727) and IsStepComplete(0xE0008ACAD70A8727, 3) and not IsStepComplete(0xE0008ACAD70A8727, 4) and Core.Player.AreaId == 0x400000019E9B4C48">
-			<Hook Name="VossWritings" Operation="I" Index="0" Location="TreeStart" />
+			<Hook Name="VossWritings12" Operation="I" Index="0" Location="TreeStart" />
 			<While Condition="HasQuest(0xE000F3F1AE99D09B) and not IsStepComplete(0xE000F3F1AE99D09B, 2) and not IsTaskValueGreaterThan(0xE000F3F1AE99D09B, 2, 0, 1) and HasQuest(0xE0008ACAD70A8727) and IsStepComplete(0xE0008ACAD70A8727, 3) and not IsStepComplete(0xE0008ACAD70A8727, 4) and Core.Player.AreaId == 0x400000019E9B4C48"><WaitTimer QuestId="1" WaitTime="2" /></While>
-			<Hook Name="VossWritings" Operation="R" Location="TreeStart" />
+			<Hook Name="VossWritings12" Operation="R" Location="TreeStart" />
 		</If>
 		<!-- Ancient Guardians: Disable the First Force Field Controls -->
 		<If Condition="HasQuest(0xE0008ACAD70A8727) and IsStepComplete(0xE0008ACAD70A8727, 3) and not IsStepComplete(0xE0008ACAD70A8727, 4) and not IsTaskComplete(0xE0008ACAD70A8727, 4, 0) and Core.Player.AreaId == 0x400000019E9B4C48">
