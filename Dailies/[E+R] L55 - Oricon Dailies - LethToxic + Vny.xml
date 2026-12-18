@@ -421,50 +421,7 @@
 			<CompleteQuest QuestId="0xE00057236AF20B38" />
 		</If>
 
-		<If Condition="((not HasQuest(0xE0009768A8665D68)) and (not IsQuestComplete(0xE0009768A8665D68)) and (not IsQuestComplete(0xE000CB43C400CE19)) and (not HasQuest(0xE00002686C7A0013)) and (Me.Position.Y &lt; 8))">
-			<UseObject QuestId="0xE000CB43C400CE19" IgnoreLOS="True" Radius="20" UseRange="5" WaitTime="1000" >
-				<Placeables>
-					<Placeable>Sensor Array</Placeable>
-				</Placeables>
-				<Hotspots>
-					<Hotspot Name="Sensor Array" XYZ="-21.90425,0.8278353,-11.52635" />
-					<Hotspot Name="Sensor Array" XYZ="-15.56401,2.4186,-8.975797" />
-				</Hotspots>
-			</UseObject>
-		</If>
-
-		<If Condition="((HasQuest(0xE0009768A8665D68)) and (not IsQuestComplete(0xE0009768A8665D68)) )">
-			<If Condition="(not IsStepComplete(0xE0009768A8665D68, 2))">
-				<If Condition="(Me.Position.Y &lt; 8)">
-					<MoveTo QuestId="0xE0009768A8665D68" XYZ="-21.15199,3.445179,-3.150028" />
-					<UseTransport TransporterName="Watchtower Hypergate" Type="Wonkavator" Option="Watchtower Upper Passage"
-						XYZ="-21.15199,3.445179,-3.150028" />
-				</If>
-				<If Condition="(Me.Position.Y &gt; 8)">
-					<UseObject QuestId="0xE0009768A8665D68" BranchId="1" StepId="2" Radius="30" UseRange="5" WaitTime="1000" IgnoreLOS="True" >
-						<Placeables>
-							<Placeable>Sensor Array</Placeable>
-						</Placeables>
-						<Hotspots>
-							<Hotspot Name="Sensor Array" XYZ="-31.86213,11.29751,-5.660943" />
-							<Hotspot Name="Sensor Array" XYZ="-28.463026,12.34769,-5.2373257" />
-							<Hotspot Name="Sensor Array" XYZ="-25.066027,12.35919,-8.625327" />
-							<Hotspot Name="Sensor Array" XYZ="-20.429373,12.34699,-7.803526" />
-							<Hotspot Name="Sensor Array" XYZ="-17.009373,12.34729,-4.381526" />
-						</Hotspots>
-					</UseObject>
-				</If>
-			</If>
-		</If>
-
-		<If Condition="HasQuest(0xE0009768A8665D68) and (not IsQuestComplete(0xE0009768A8665D68)) and IsStepComplete(0xE0009768A8665D68, 2)">
-			<WaitTimer QuestId="1" WaitTime="5" />
-			<CompleteQuest QuestId="0xE0009768A8665D68" />
-		</If>
-		<If Condition="HasQuest(0xE0009768A8665D68) and (not IsQuestComplete(0xE0009768A8665D68)) and IsStepComplete(0xE0009768A8665D68, 2)">
-			<WaitTimer QuestId="1" WaitTime="5" />
-			<CompleteQuest QuestId="0xE0009768A8665D68" />
-		</If>
+		<!-- Watchtower Watchers (bonus, not a daily) removed by LethToxic: the bot froze at the upper Sensor Arrays after the hypergate. -->
 
 		<!-- 5. [DAILY] The Tower's Core -->
 		<If Condition="((HasQuest(0xE000AE5C37109DC3)) and (not IsQuestComplete(0xE000AE5C37109DC3)) )">
